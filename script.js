@@ -104,6 +104,13 @@ function checkTaskReminders() {
               icon: "https://cdn-icons-png.flaticon.com/512/3233/3233483.png",
               vibrate: [600, 200, 600]
             });
+            // Contoh di dalam fungsi pengecek tenggat waktu tugas Anda:
+// ... kode yang memunculkan pop-up alarmModal ...
+playAlarmSound(); // <-- Tambahkan baris ini!
+
+if ("vibrate" in navigator) {
+  navigator.vibrate([500, 200, 500, 200, 500]); // Sekalian memicu getaran
+}
           }
         }).catch(err => console.log("SW Notification error:", err));
       }
@@ -649,3 +656,19 @@ window.editTask = editTask;
 window.deleteTask = deleteTask;
 window.changeMonth = changeMonth;
 window.stopAlarmModal = stopAlarmModal;
+
+let currentAlarmAudio = null;
+
+function playAlarmSound() {
+  // Hentikan audio sebelumnya jika masih menyala
+  if (currentAlarmAudio) {
+    currentAlarmAudio.pause();
+    currentAlarmAudio.currentTime = 0;
+  }
+
+  currentAlarmAudio = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
+  currentAlarmAudio.loop = true;
+  currentAlarmAudio.play().catch(error => {
+    console.log("Autoplay diblokir browser, butuh interaksi pengguna:", error);
+  });
+}
