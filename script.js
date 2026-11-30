@@ -25,6 +25,7 @@ let searchQuery = "";
 let userProfile = { name: "", email: "" };
 let currentCalendarDate = new Date();
 let currentView = "dashboard";
+let alarmInterval = null;
 
 // Elemen DOM & Audio
 const reminderInput = document.getElementById("taskReminder");
@@ -33,19 +34,36 @@ const alarmSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2
 alarmSound.preload = 'auto';
 
 // ==========================================
-// 1. SERVICE WORKER & FIREBASE CLOUD MESSAGING
+// 1. AUTO-UNLOCK AUDIO & SERVICE WORKER
 // ==========================================
+let audioUnlocked = false;
+function unlockAudioOnFirstTouch() {
+  if (audioUnlocked) return;
+  alarmSound.muted = true;
+  alarmSound.play().then(() => {
+    alarmSound.pause();
+    alarmSound.currentTime = 0;
+    alarmSound.muted = false;
+    audioUnlocked = true;
+    document.removeEventListener('touchstart', unlockAudioOnFirstTouch);
+    document.removeEventListener('click', unlockAudioOnFirstTouch);
+  }).catch(() => {});
+}
+document.addEventListener('touchstart', unlockAudioOnFirstTouch, { passive: true });
+document.addEventListener('click', unlockAudioOnFirstTouch);
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
-      await navigator.serviceWorker.register('./firebase-messaging-sw.js');
+      await navigator.serviceWorker.register('/TaskKita.fixed/firebase-messaging-sw.js', {
+        scope: '/TaskKita.fixed/'
+      });
       console.log('Service Worker aktif!');
     } catch (err) {
       console.error('Pendaftaran SW gagal:', err);
     }
   });
 
-  // Menangkap aksi klik dari notifikasi sistem
   navigator.serviceWorker.addEventListener('message', (event) => {
     if (event.data?.type === 'NOTIFICATION_ACTION') {
       const { taskId, action } = event.data;
@@ -56,14 +74,19 @@ if ('serviceWorker' in navigator) {
           task.status = 'completed';
           saveData();
           renderTasks();
+          stopAlarmModal();
           showToast(`✓ Tugas "${task.title}" ditandai selesai!`);
         }
       }
+    } else if (event.data?.type === 'STOP_ALARM') {
+      stopAlarmModal();
     }
   });
 }
 
-// Fungsi Tombol Awan Ungu (Aktifkan FCM Token)
+// ==========================================
+// 2. FIREBASE CLOUD MESSAGING (TOMBOL AWAN)
+// ==========================================
 async function requestFirebaseNotification() {
   try {
     if (!("Notification" in window)) {
@@ -73,7 +96,11 @@ async function requestFirebaseNotification() {
 
     const permission = await Notification.requestPermission();
     if (permission === 'granted') {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await navigator.serviceWorker.register('/TaskKita.fixed/firebase-messaging-sw.js', {
+        scope: '/TaskKita.fixed/'
+      });
+      await navigator.serviceWorker.ready;
+
       const currentToken = await getToken(messaging, { 
         vapidKey: 'BMDWudCjiOuiIIPgqPiRj18I53jWMn3WNuDZktkKlhhd3cxMzq_RCpc7TlL41Irk5i6JLm-lF14MbvexlbG27VI',
         serviceWorkerRegistration: registration
@@ -97,30 +124,25 @@ async function requestFirebaseNotification() {
 }
 
 // ==========================================
-// 2. ALARM, GETARAN & NOTIFIKASI SISTEM
+// 3. ALARM, GETARAN & NOTIFIKASI SISTEM
 // ==========================================
 if (notificationButton) {
-  notificationButton.addEventListener("click", async () => {
-    if ("Notification" in window && Notification.permission !== "granted") {
-      await Notification.requestPermission();
+  notificationButton.addEventListener("click", () => {
+    alarmSound.loop = false;
+    alarmSound.pause();
+    alarmSound.currentTime = 0;
+    alarmSound.play().catch(() => {});
+    
+    if ("vibrate" in navigator) {
+      navigator.vibrate([200, 100, 200]);
     }
 
-    try {
-      // Pastikan suara hanya berbunyi 1x saat tes (tidak loop terus)
-      alarmSound.loop = false;
-      alarmSound.pause();
-      alarmSound.currentTime = 0;
-      await alarmSound.play();
-      
-      if ("vibrate" in navigator) {
-        navigator.vibrate([200, 100, 200]);
-      }
-      
-      notificationButton.title = "Notifikasi & Getaran Aktif";
-      showToast("🔔 Sistem Alarm & Getar aktif!");
-    } catch (e) {
-      alert("Klik layar sekali lagi untuk mengizinkan audio browser.");
+    if ("Notification" in window && Notification.permission !== "granted") {
+      Notification.requestPermission();
     }
+    
+    notificationButton.title = "Notifikasi & Getaran Aktif";
+    showToast("🔔 Sistem Alarm & Getar aktif!");
   });
 }
 
@@ -134,20 +156,26 @@ function checkTaskReminders() {
     const reminderTime = new Date(task.reminderAt).getTime();
     
     if (Number.isFinite(reminderTime) && now >= reminderTime) {
-      // 1. Tampilkan Notifikasi Sistem (Popup + Getar Android)
+      // 1. Panggil notifikasi sistem pertama kali
       showSystemNotification(task.title, task.id);
 
-      // 2. Bunyikan Suara Alarm Berulang
+      // 2. Ulangi notifikasi sistem tiap 5 detik agar suara & getaran HP terus berulang
+      if (alarmInterval) clearInterval(alarmInterval);
+      alarmInterval = setInterval(() => {
+        showSystemNotification(task.title, task.id);
+      }, 5000);
+
+      // 3. Bunyikan audio MP3 berulang (jika layar web terbuka)
       alarmSound.loop = true;
       alarmSound.currentTime = 0;
       alarmSound.play().catch(err => console.log("Audio play error:", err));
 
-      // 3. Getaran HP
+      // 4. Getaran Web API
       if ("vibrate" in navigator) {
-        navigator.vibrate([500, 250, 500, 250, 500]);
+        navigator.vibrate([800, 300, 800, 300, 800]);
       }
 
-      // 4. Tampilkan Modal Alarm di dalam Web
+      // 5. Tampilkan Modal Alarm di dalam Web
       showAlarmModal(task.title);
 
       task.reminderSent = true;
@@ -155,7 +183,6 @@ function checkTaskReminders() {
     }
   });
 
-  // Simpan status reminderSent agar tidak bunyi berulang saat refresh
   if (changed) {
     saveData();
   }
@@ -165,13 +192,14 @@ async function showSystemNotification(taskTitle, taskId) {
   if (!("Notification" in window) || Notification.permission !== 'granted') return;
 
   const notificationOptions = {
-    body: `Waktunya mengerjakan tugas: ${taskTitle}`,
+    body: `⏰ Waktunya mengerjakan tugas: ${taskTitle}`,
     icon: 'https://cdn-icons-png.flaticon.com/512/3233/3233483.png',
     badge: 'https://cdn-icons-png.flaticon.com/512/3233/3233483.png',
     tag: `task-${taskId}`,
-    vibrate: [600, 200, 600, 200, 600],
-    requireInteraction: true,
     renotify: true,
+    vibrate: [800, 300, 800, 300, 800],
+    silent: false,
+    requireInteraction: true,
     data: { taskId: taskId }
   };
 
@@ -196,6 +224,11 @@ function showAlarmModal(title) {
 }
 
 function stopAlarmModal() {
+  if (alarmInterval) {
+    clearInterval(alarmInterval);
+    alarmInterval = null;
+  }
+
   alarmSound.loop = false;
   alarmSound.pause();
   alarmSound.currentTime = 0;
@@ -209,7 +242,7 @@ function stopAlarmModal() {
 }
 
 // ==========================================
-// 3. TAMPILAN, TEMA & NAVIGASI
+// 4. TAMPILAN, TEMA & NAVIGASI
 // ==========================================
 function toggleMobileView() {
   switchView(currentView === "dashboard" ? "calendar" : "dashboard");
@@ -278,7 +311,7 @@ function showToast(message) {
 }
 
 // ==========================================
-// 4. DATA PENGGUNA, LOGIN & PROFIL
+// 5. DATA PENGGUNA, LOGIN & PROFIL
 // ==========================================
 function loadData() {
   loadDarkModePreference();
@@ -379,7 +412,7 @@ function saveProfile(e) {
 }
 
 // ==========================================
-// 5. MANAJEMEN TUGAS & KALENDER
+// 6. MANAJEMEN TUGAS & KALENDER
 // ==========================================
 function handleSearch(val) {
   searchQuery = val.toLowerCase().trim();
@@ -627,7 +660,7 @@ function editTask(id) {
 }
 
 // ==========================================
-// 6. EKSPOS FUNGSI KE GLOBAL WINDOW & INIT
+// 7. EKSPOS FUNGSI KE GLOBAL WINDOW & INIT
 // ==========================================
 window.requestFirebaseNotification = requestFirebaseNotification;
 window.openModal = openModal;
