@@ -106,6 +106,26 @@ function checkTaskReminders() {
             });
             // Contoh di dalam fungsi pengecek tenggat waktu tugas Anda:
 // ... kode yang memunculkan pop-up alarmModal ...
+
+let currentAlarmAudio = null;
+
+function playAlarmSound() {
+  if (currentAlarmAudio) {
+    currentAlarmAudio.pause();
+    currentAlarmAudio.currentTime = 0;
+  }
+  
+  // Menggunakan link audio publik yang stabil
+  currentAlarmAudio = new Audio('https://actions.google.com/sounds/v1/alarms/digital_watch_alarm_long.ogg');
+  currentAlarmAudio.loop = true;
+  
+  const playPromise = currentAlarmAudio.play();
+  if (playPromise !== undefined) {
+    playPromise.catch(error => {
+      console.log("Audio diblokir browser, menunggu interaksi:", error);
+    });
+  }
+}
 playAlarmSound(); // <-- Tambahkan baris ini!
 
 if ("vibrate" in navigator) {
