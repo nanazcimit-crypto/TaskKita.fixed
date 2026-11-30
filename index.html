@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TaskKita - Dashboard & Task Manager</title>
+
+    <!-- Konfigurasi PWA untuk Notifikasi Bilah Atas HP (Wajib di dalam HEAD) -->
+    <link rel="manifest" href="manifest.json" />
+    <meta name="theme-color" content="#8b5cf6" />
+
     <!-- FontAwesome Icons -->
     <link
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
@@ -28,7 +33,9 @@
             <label>Email Anda</label>
             <input type="email" id="loginEmailInput" placeholder="nama@email.com" required />
           </div>
-          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px; margin-top: 10px;">Mulai Masuk</button>
+          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px; margin-top: 10px;">
+            Mulai Masuk
+          </button>
         </form>
       </div>
     </div>
@@ -70,26 +77,28 @@
             <i class="fas fa-search"></i>
             <input type="text" id="searchInput" placeholder="Cari tugas secara cepat..." oninput="handleSearch(this.value)" />
           </div>
+          
+          <!-- Sudah diperbaiki: hanya 1 pembuka header-icons -->
           <div class="header-icons">
-            <div class="header-icons">
-            <!-- TOMBOL SAKELAR KALENDER (Dioptimalkan khusus Tampilan HP) -->
-            <button class="icon-btn" id="mobileViewToggle" onclick="toggleMobileView()" title="Beralih Tampilan Dashboard / Kalender">
+            <!-- TOMBOL SAKELAR KALENDER -->
+            <button type="button" class="icon-btn" id="mobileViewToggle" onclick="toggleMobileView()" title="Beralih Tampilan Dashboard / Kalender">
               <i class="fas fa-calendar-alt" id="viewToggleIcon"></i>
             </button>
             <!-- SAKELAR DARK MODE -->
-            <button class="icon-btn" id="darkModeToggle" onclick="toggleDarkMode()" title="Ubah Mode Gelap/Terang">
+            <button type="button" class="icon-btn" id="darkModeToggle" onclick="toggleDarkMode()" title="Ubah Mode Gelap/Terang">
               <i class="fas fa-moon" id="darkModeIcon"></i>
             </button>
             <!-- TOMBOL IJIN NOTIFIKASI LOKAL -->
-            <button class="icon-btn" id="enableNotifications" type="button" title="Aktifkan Notifikasi, Suara & Getaran">
+            <button type="button" class="icon-btn" id="enableNotifications" title="Aktifkan Notifikasi, Suara & Getaran">
               <i class="fas fa-bell"></i>
               <span class="notification-dot"></span>
             </button>
-            <!-- TOMBOL BARU: AKTIFKAN FIREBASE PUSH NOTIF -->
-            <button class="icon-btn" id="btnFirebaseNotif" onclick="requestFirebaseNotification()" title="Aktifkan Push Notification Firebase">
+            <!-- TOMBOL AKTIFKAN FIREBASE PUSH NOTIF -->
+            <button type="button" class="icon-btn" id="btnFirebaseNotif" onclick="requestFirebaseNotification()" title="Aktifkan Push Notification Firebase">
               <i class="fas fa-cloud-upload-alt" style="color: #8b5cf6;"></i>
             </button>
-            <button class="icon-btn" onclick="openProfileModal()" title="Profil Pengguna">
+            <!-- TOMBOL PROFIL -->
+            <button type="button" class="icon-btn" onclick="openProfileModal()" title="Profil Pengguna">
               <i class="fas fa-user"></i>
             </button>
           </div>
@@ -117,7 +126,7 @@
               <div class="greeting" id="greeting">Selamat Datang</div>
               <h1>Anda punya <span class="task-count" id="taskCount">0</span> tugas tertunda</h1>
             </div>
-            <button class="add-btn" onclick="openModal()">
+            <button type="button" class="add-btn" onclick="openModal()">
               <i class="fas fa-plus"></i> Tambah Tugas
             </button>
           </div>
@@ -143,8 +152,8 @@
           <div class="calendar-header">
             <h2 id="calendarMonthYear">Bulan Tahun</h2>
             <div class="action-btn-group">
-              <button class="icon-btn" onclick="changeMonth(-1)"><i class="fas fa-chevron-left"></i></button>
-              <button class="icon-btn" onclick="changeMonth(1)"><i class="fas fa-chevron-right"></i></button>
+              <button type="button" class="icon-btn" onclick="changeMonth(-1)"><i class="fas fa-chevron-left"></i></button>
+              <button type="button" class="icon-btn" onclick="changeMonth(1)"><i class="fas fa-chevron-right"></i></button>
             </div>
           </div>
           <div class="calendar-grid" id="calendarGrid"></div>
@@ -240,10 +249,12 @@
             <div class="profile-info-val" id="profileTotalCount">0</div>
           </div>
         </div>
-<form id="profileForm" onsubmit="saveProfile(event)">
-<button type="button" class="btn" style="background: #fee2e2; color: #dc2626; width: 100%; margin-top: 10px;" onclick="handleLogout()">
-    <i class="fas fa-sign-out-alt"></i> Keluar (Log Out)
-</button>
+
+        <button type="button" class="btn" style="background: #fee2e2; color: #dc2626; width: 100%; margin: 10px 0 15px 0;" onclick="handleLogout()">
+          <i class="fas fa-sign-out-alt"></i> Keluar (Log Out)
+        </button>
+
+        <!-- Sudah diperbaiki: hanya 1 pembuka form -->
         <form id="profileForm" onsubmit="saveProfile(event)">
           <div class="form-group">
             <label>Nama Pengguna</label>
@@ -262,24 +273,20 @@
     </div>
 
     <!-- MODAL POP-UP NOTIFIKASI TENGGAT TIBA -->
-<div class="modal" id="alarmModal">
-  <div class="modal-content" style="text-align: center; border: 3px solid var(--accent);">
-    <div style="font-size: 50px; color: var(--accent); margin-bottom: 10px;">⏰</div>
-    <h2 class="modal-header" style="margin-bottom: 10px;">Tenggat Waktu Tiba!</h2>
-    <p id="alarmTaskTitle" style="font-size: 16px; font-weight: 600; margin-bottom: 20px; color: var(--text-main);"></p>
-    <div class="modal-actions" style="justify-content: center;">
-      <button type="button" class="btn btn-primary" onclick="stopAlarmModal()" style="width: 100%; padding: 12px;">
-        <i class="fas fa-check-circle"></i> Saya Mengerti & Matikan Alarm
-      </button>
+    <div class="modal" id="alarmModal">
+      <div class="modal-content" style="text-align: center; border: 3px solid var(--accent);">
+        <div style="font-size: 50px; color: var(--accent); margin-bottom: 10px;">⏰</div>
+        <h2 class="modal-header" style="margin-bottom: 10px;">Tenggat Waktu Tiba!</h2>
+        <p id="alarmTaskTitle" style="font-size: 16px; font-weight: 600; margin-bottom: 20px; color: var(--text-main);"></p>
+        <div class="modal-actions" style="justify-content: center;">
+          <button type="button" class="btn btn-primary" onclick="stopAlarmModal()" style="width: 100%; padding: 12px;">
+            <i class="fas fa-check-circle"></i> Saya Mengerti & Matikan Alarm
+          </button>
+        </div>
+      </div>
     </div>
-  </div>
-</div>
 
     <!-- Hubungkan ke file JavaScript -->
     <script type="module" src="script.js"></script>
-
-    <!-- Konfigurasi PWA untuk Notifikasi Bilah Atas HP -->
-<link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#8b5cf6">
   </body>
 </html>
