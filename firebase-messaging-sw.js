@@ -27,24 +27,18 @@ messaging.onBackgroundMessage((payload) => {
   self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
-// Menangani klik atau tutup notifikasi dari bilah status Android
+// Menangani klik notifikasi dari bilah status HP atau pojok kanan laptop
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const taskTitle = event.notification.title.replace('⏰ Reminder - ', '');
+
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        client.postMessage({ type: 'STOP_ALARM' });
+        client.postMessage({ type: 'SHOW_ALARM_MODAL', title: taskTitle });
         if ('focus' in client) return client.focus();
       }
-      return clients.openWindow('/TaskKita.fixed/');
-    })
-  );
-});
-
-self.addEventListener('notificationclose', (event) => {
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      clientList.forEach(client => client.postMessage({ type: 'STOP_ALARM' }));
+      return clients.openWindow('./');
     })
   );
 });

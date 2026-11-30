@@ -55,10 +55,9 @@ document.addEventListener('click', unlockAudioOnFirstTouch);
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
-      await navigator.serviceWorker.register('/TaskKita.fixed/firebase-messaging-sw.js', {
-        scope: '/TaskKita.fixed/'
-      });
-      console.log('Service Worker aktif!');
+      const swUrl = new URL('./firebase-messaging-sw.js', window.location.href).href;
+      await navigator.serviceWorker.register(swUrl);
+      console.log('Service Worker aktif di:', swUrl);
     } catch (err) {
       console.error('Pendaftaran SW gagal:', err);
     }
@@ -78,8 +77,9 @@ if ('serviceWorker' in navigator) {
           showToast(`✓ Tugas "${task.title}" ditandai selesai!`);
         }
       }
-    } else if (event.data?.type === 'STOP_ALARM') {
-      stopAlarmModal();
+    } else if (event.data?.type === 'SHOW_ALARM_MODAL') {
+      // Pastikan pop-up modal di dalam web tetap tampil saat notifikasi diklik
+      showAlarmModal(event.data.title || "Tenggat Waktu Tugas Tiba!");
     }
   });
 }
@@ -96,9 +96,8 @@ async function requestFirebaseNotification() {
 
     const permission = await Notification.requestPermission();
     if (permission === 'granted') {
-      const registration = await navigator.serviceWorker.register('/TaskKita.fixed/firebase-messaging-sw.js', {
-        scope: '/TaskKita.fixed/'
-      });
+      const swUrl = new URL('./firebase-messaging-sw.js', window.location.href).href;
+      const registration = await navigator.serviceWorker.register(swUrl);
       await navigator.serviceWorker.ready;
 
       const currentToken = await getToken(messaging, { 
@@ -165,7 +164,7 @@ function checkTaskReminders() {
         showSystemNotification(task.title, task.id);
       }, 5000);
 
-      // 3. Bunyikan audio MP3 berulang (jika layar web terbuka)
+      // 3. Bunyikan audio MP3 berulang
       alarmSound.loop = true;
       alarmSound.currentTime = 0;
       alarmSound.play().catch(err => console.log("Audio play error:", err));
