@@ -104,8 +104,7 @@ function checkTaskReminders() {
               icon: "https://cdn-icons-png.flaticon.com/512/3233/3233483.png",
               vibrate: [600, 200, 600]
             });
-    
-          // Contoh di dalam fungsi pengecek tenggat waktu tugas Anda:
+            // Contoh di dalam fungsi pengecek tenggat waktu tugas Anda:
 // ... kode yang memunculkan pop-up alarmModal ...
 playAlarmSound(); // <-- Tambahkan baris ini!
 
@@ -115,7 +114,8 @@ if ("vibrate" in navigator) {
           }
         }).catch(err => console.log("SW Notification error:", err));
       }
-    // 1. PICU SUARA ALARM BERULANG   
+    
+      // 1. PICU SUARA ALARM BERULANG
       alarmSound.loop = true;
       alarmSound.play().catch(err => console.log("Audio play error:", err));
 
