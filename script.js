@@ -36,7 +36,7 @@ async function requestFirebaseNotification() {
         userFCMToken = currentToken;
         console.log('FCM Token Berhasil Didapat dan Disimpan:', userFCMToken);
         
-        // Bisa juga disimpan ke localStorage agar tidak hilang saat di-refresh
+        // (Opsional) Bisa juga disimpan ke localStorage agar tidak hilang saat di-refresh
         localStorage.setItem('taskkita_fcm_token', userFCMToken);
       } else {
         console.log('Tidak ada token registrasi yang tersedia.');
