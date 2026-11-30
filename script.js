@@ -1,3 +1,58 @@
+ // Import the functions you need from the SDKs you need
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
+
+  // Your web app's Firebase configuration
+  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+  const firebaseConfig = {
+    apiKey: "AIzaSyBuGNwUOnxq4S2WUNwXc-ZBhZzjtkMPFy8",
+    authDomain: "taskkita-99193.firebaseapp.com",
+    projectId: "taskkita-99193",
+    storageBucket: "taskkita-99193.firebasestorage.app",
+    messagingSenderId: "704969242694",
+    appId: "1:704969242694:web:4f65907bad28fc72ab3247",
+    measurementId: "G-B24PH87YYY"
+  };
+
+  // Inisialisasi Firebase Messaging
+const app = initializeApp(firebaseConfig);
+const messaging = getMessaging(app);
+
+// Buat variabel global di luar fungsi agar bisa disimpan
+let userFCMToken = "f0JJVNFpYLSmM8quvd3ruC:APA91bG97qaqwrFLt-DQQHm47vxznfZ64NVOZisboJtFLBI2alrHJxzg6vr_ipiId-PLYzd6VwHOpncgeKm1wU2pIT8-Z0K8-b5VxLn1SsJJB1l3F3CL6Vg";
+
+async function requestFirebaseNotification() {
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      const currentToken = await getToken(messaging, { 
+        vapidKey: 'BMDWudCjiOuiIIPgqPiRj18I53jWMn3WNuDZktkKlhhd3cxMzq_RCpc7TlL41Irk5i6JLm-lF14MbvexlbG27VI' 
+      });
+      
+      if (currentToken) {
+        // SIMPAN TOKEN KE DALAM VARIABEL GLOBAL
+        userFCMToken = currentToken;
+        console.log('FCM Token Berhasil Didapat dan Disimpan:', userFCMToken);
+        
+        // (Opsional) Bisa juga disimpan ke localStorage agar tidak hilang saat di-refresh
+        localStorage.setItem('taskkita_fcm_token', userFCMToken);
+      } else {
+        console.log('Tidak ada token registrasi yang tersedia.');
+      }
+    } else {
+      console.log('Izin notifikasi ditolak oleh pengguna.');
+    }
+  } catch (error) {
+    console.error('Terjadi kesalahan saat mengambil token:', error);
+  }
+}
+window.requestFirebaseNotification = requestFirebaseNotification;
+
+// Panggil fungsinya saat aplikasi dimuat atau lewat tombol
+// requestFirebaseNotification();
+
 let tasks = [], editingId = null;
 let searchQuery = "";
 let userProfile = { name: "", email: "" };
@@ -576,3 +631,21 @@ function showSystemNotification(taskTitle, taskId, reminderAt) {
     });
   }
 }
+// Daftarkan fungsi ke global window agar tetap terbaca oleh atribut onclick di HTML
+window.requestFirebaseNotification = requestFirebaseNotification;
+window.openModal = openModal;
+window.closeModal = closeModal;
+window.toggleDarkMode = toggleDarkMode;
+window.toggleMobileView = toggleMobileView;
+window.switchView = switchView;
+window.openProfileModal = openProfileModal;
+window.closeProfileModal = closeProfileModal;
+window.saveProfile = saveProfile;
+window.handleLogin = handleLogin;
+window.handleLogout = handleLogout;
+window.handleSearch = handleSearch;
+window.toggleTask = toggleTask;
+window.editTask = editTask;
+window.deleteTask = deleteTask;
+window.changeMonth = changeMonth;
+window.stopAlarmModal = stopAlarmModal;

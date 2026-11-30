@@ -71,6 +71,7 @@
             <input type="text" id="searchInput" placeholder="Cari tugas secara cepat..." oninput="handleSearch(this.value)" />
           </div>
           <div class="header-icons">
+            <div class="header-icons">
             <!-- TOMBOL SAKELAR KALENDER (Dioptimalkan khusus Tampilan HP) -->
             <button class="icon-btn" id="mobileViewToggle" onclick="toggleMobileView()" title="Beralih Tampilan Dashboard / Kalender">
               <i class="fas fa-calendar-alt" id="viewToggleIcon"></i>
@@ -79,10 +80,14 @@
             <button class="icon-btn" id="darkModeToggle" onclick="toggleDarkMode()" title="Ubah Mode Gelap/Terang">
               <i class="fas fa-moon" id="darkModeIcon"></i>
             </button>
-            <!-- TOMBOL IJIN NOTIFIKASI -->
+            <!-- TOMBOL IJIN NOTIFIKASI LOKAL -->
             <button class="icon-btn" id="enableNotifications" type="button" title="Aktifkan Notifikasi, Suara & Getaran">
               <i class="fas fa-bell"></i>
               <span class="notification-dot"></span>
+            </button>
+            <!-- TOMBOL BARU: AKTIFKAN FIREBASE PUSH NOTIF -->
+            <button class="icon-btn" id="btnFirebaseNotif" onclick="requestFirebaseNotification()" title="Aktifkan Push Notification Firebase">
+              <i class="fas fa-cloud-upload-alt" style="color: #8b5cf6;"></i>
             </button>
             <button class="icon-btn" onclick="openProfileModal()" title="Profil Pengguna">
               <i class="fas fa-user"></i>
@@ -271,7 +276,7 @@
 </div>
 
     <!-- Hubungkan ke file JavaScript -->
-    <script src="script.js"></script>
+    <script type="module" src="script.js"></script>
 
     <!-- Konfigurasi PWA untuk Notifikasi Bilah Atas HP -->
 <link rel="manifest" href="manifest.json">
