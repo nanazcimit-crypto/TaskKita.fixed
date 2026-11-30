@@ -649,19 +649,3 @@ window.editTask = editTask;
 window.deleteTask = deleteTask;
 window.changeMonth = changeMonth;
 window.stopAlarmModal = stopAlarmModal;
-
-let currentAlarmAudio = null;
-
-function playAlarmSound() {
-  // Hentikan audio sebelumnya jika masih menyala
-  if (currentAlarmAudio) {
-    currentAlarmAudio.pause();
-    currentAlarmAudio.currentTime = 0;
-  }
-
-  currentAlarmAudio = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
-  currentAlarmAudio.loop = true;
-  currentAlarmAudio.play().catch(error => {
-    console.log("Autoplay diblokir browser, butuh interaksi pengguna:", error);
-  });
-}
