@@ -26,6 +26,7 @@ let userProfile = { name: "", email: "" };
 let currentCalendarDate = new Date();
 let currentView = "dashboard";
 let alarmInterval = null;
+let wakeLock = null;
 
 // Elemen DOM & Audio
 const reminderInput = document.getElementById("taskReminder");
@@ -33,31 +34,68 @@ const notificationButton = document.getElementById("enableNotifications");
 const alarmSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
 alarmSound.preload = 'auto';
 
+// Audio sunyi berdurasi 1 detik (WAV Base64) untuk mencegah pembekuan tab latar belakang (> 5 menit)
+const silentAudio = new Audio(
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
+);
+silentAudio.loop = true;
+silentAudio.volume = 0.01;
+
 // ==========================================
-// 1. AUTO-UNLOCK AUDIO & SERVICE WORKER
+// 1. AUTO-UNLOCK AUDIO, WAKE LOCK & SERVICE WORKER
 // ==========================================
 let audioUnlocked = false;
 function unlockAudioOnFirstTouch() {
-  if (audioUnlocked) return;
-  alarmSound.muted = true;
-  alarmSound.play().then(() => {
-    alarmSound.pause();
-    alarmSound.currentTime = 0;
-    alarmSound.muted = false;
-    audioUnlocked = true;
-    document.removeEventListener('touchstart', unlockAudioOnFirstTouch);
-    document.removeEventListener('click', unlockAudioOnFirstTouch);
-  }).catch(() => {});
+  if (!audioUnlocked) {
+    alarmSound.muted = true;
+    alarmSound.play().then(() => {
+      alarmSound.pause();
+      alarmSound.currentTime = 0;
+      alarmSound.muted = false;
+      audioUnlocked = true;
+    }).catch(() => {});
+  }
+  requestWakeLock();
+  keepBackgroundAlive();
 }
 document.addEventListener('touchstart', unlockAudioOnFirstTouch, { passive: true });
 document.addEventListener('click', unlockAudioOnFirstTouch);
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    }
+  } catch (err) {
+    console.log('Wake Lock tidak didukung/gagal:', err.message);
+  }
+}
+
+function keepBackgroundAlive() {
+  const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
+  if (hasActiveReminder) {
+    silentAudio.play().catch(() => {});
+  } else {
+    silentAudio.pause();
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkTaskReminders();
+    requestWakeLock();
+    keepBackgroundAlive();
+  }
+});
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
       const swUrl = new URL('./firebase-messaging-sw.js', window.location.href).href;
       await navigator.serviceWorker.register(swUrl);
-      console.log('Service Worker aktif di:', swUrl);
     } catch (err) {
       console.error('Pendaftaran SW gagal:', err);
     }
@@ -78,7 +116,6 @@ if ('serviceWorker' in navigator) {
         }
       }
     } else if (event.data?.type === 'SHOW_ALARM_MODAL') {
-      // Pastikan pop-up modal di dalam web tetap tampil saat notifikasi diklik
       showAlarmModal(event.data.title || "Tenggat Waktu Tugas Tiba!");
     }
   });
@@ -108,13 +145,12 @@ async function requestFirebaseNotification() {
       if (currentToken) {
         userFCMToken = currentToken;
         localStorage.setItem('taskkita_fcm_token', userFCMToken);
-        console.log('FCM Token Berhasil:', userFCMToken);
         showToast("☁️ Cloud Notifikasi Aktif!");
       } else {
         alert('Token tidak tersedia. Pastikan izin notifikasi diizinkan.');
       }
     } else {
-      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan browser.');
+      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan situs pada browser.');
     }
   } catch (error) {
     console.error('Terjadi kesalahan saat mengambil token:', error);
@@ -123,8 +159,17 @@ async function requestFirebaseNotification() {
 }
 
 // ==========================================
-// 3. ALARM, GETARAN & NOTIFIKASI SISTEM
+// 3. PARSING WAKTU, ALARM, GETARAN & NOTIFIKASI
 // ==========================================
+function parseLocalDateTime(dateTimeStr) {
+  if (!dateTimeStr) return NaN;
+  const [datePart, timePart] = dateTimeStr.split("T");
+  if (!datePart || !timePart) return new Date(dateTimeStr).getTime();
+  const [year, month, day] = datePart.split("-").map(Number);
+  const [hour, minute] = timePart.split(":").map(Number);
+  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+}
+
 if (notificationButton) {
   notificationButton.addEventListener("click", () => {
     alarmSound.loop = false;
@@ -152,30 +197,30 @@ function checkTaskReminders() {
   tasks.forEach((task) => {
     if (!task.reminderAt || task.completed || task.reminderSent) return;
 
-    const reminderTime = new Date(task.reminderAt).getTime();
+    const reminderTime = parseLocalDateTime(task.reminderAt);
     
     if (Number.isFinite(reminderTime) && now >= reminderTime) {
-      // 1. Panggil notifikasi sistem pertama kali
-      showSystemNotification(task.title, task.id);
+      // 1. Tampilkan Modal Alarm di dalam Web lebih dulu
+      showAlarmModal(task.title);
 
-      // 2. Ulangi notifikasi sistem tiap 5 detik agar suara & getaran HP terus berulang
-      if (alarmInterval) clearInterval(alarmInterval);
-      alarmInterval = setInterval(() => {
-        showSystemNotification(task.title, task.id);
-      }, 5000);
-
-      // 3. Bunyikan audio MP3 berulang
+      // 2. Bunyikan audio MP3 berulang
       alarmSound.loop = true;
       alarmSound.currentTime = 0;
       alarmSound.play().catch(err => console.log("Audio play error:", err));
 
-      // 4. Getaran Web API
+      // 3. Getaran Web API
       if ("vibrate" in navigator) {
         navigator.vibrate([800, 300, 800, 300, 800]);
       }
 
-      // 5. Tampilkan Modal Alarm di dalam Web
-      showAlarmModal(task.title);
+      // 4. Panggil notifikasi sistem
+      showSystemNotification(task.title, task.id);
+
+      // 5. Ulangi notifikasi sistem tiap 5 detik
+      if (alarmInterval) clearInterval(alarmInterval);
+      alarmInterval = setInterval(() => {
+        showSystemNotification(task.title, task.id);
+      }, 5000);
 
       task.reminderSent = true;
       changed = true;
@@ -203,14 +248,18 @@ async function showSystemNotification(taskTitle, taskId) {
   };
 
   try {
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       const registration = await navigator.serviceWorker.ready;
       await registration.showNotification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     } else {
       new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     }
   } catch (err) {
-    console.error("Gagal memunculkan notifikasi sistem:", err);
+    try {
+      new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
+    } catch (e) {
+      console.error("Gagal memunculkan notifikasi sistem:", e);
+    }
   }
 }
 
@@ -238,6 +287,7 @@ function stopAlarmModal() {
 
   const alarmModalElem = document.getElementById("alarmModal");
   if (alarmModalElem) alarmModalElem.classList.remove("active");
+  keepBackgroundAlive();
 }
 
 // ==========================================
@@ -342,6 +392,7 @@ function loadData() {
 function saveData() {
   localStorage.setItem("taskkita_data_v2", JSON.stringify(tasks));
   localStorage.setItem("taskkita_profile", JSON.stringify(userProfile));
+  keepBackgroundAlive();
 }
 
 function handleLogin(e) {
@@ -441,7 +492,7 @@ function renderTasks() {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -472,7 +523,7 @@ function renderTasks() {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -544,7 +595,7 @@ function renderCalendar() {
     
     const dayTasks = tasks.filter(t => {
       if (!t.reminderAt) return false;
-      const d = new Date(t.reminderAt);
+      const d = new Date(parseLocalDateTime(t.reminderAt));
       return d.getDate() === day && d.getMonth() === month && d.getFullYear() === year;
     });
 
@@ -603,7 +654,7 @@ document.getElementById("taskForm").addEventListener("submit", (e) => {
   }
 
   if (reminderAt) {
-    const reminderTime = new Date(reminderAt).getTime();
+    const reminderTime = parseLocalDateTime(reminderAt);
     if (!Number.isFinite(reminderTime) || reminderTime <= Date.now()) {
       alert("Pilih waktu reminder yang akan datang.");
       return;
@@ -679,63 +730,7 @@ window.deleteTask = deleteTask;
 window.changeMonth = changeMonth;
 window.stopAlarmModal = stopAlarmModal;
 
-// ==========================================
-// 8. SCREEN WAKE LOCK & VISIBILITY CHECK (ANTI TIDUR)
-// ==========================================
-let wakeLock = null;
-
-async function requestWakeLock() {
-  try {
-    if ('wakeLock' in navigator && !wakeLock) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => {
-        wakeLock = null;
-      });
-      console.log('Screen Wake Lock aktif');
-    }
-  } catch (err) {
-    console.log('Wake Lock gagal:', err.message);
-  }
-}
-
-// Aktifkan Wake Lock saat pengguna menyentuh layar pertama kali
-document.addEventListener('click', requestWakeLock, { once: true });
-document.addEventListener('touchstart', requestWakeLock, { once: true });
-
-// Cek ulang pengingat seketika & minta ulang Wake Lock saat layar HP/tab dibuka kembali
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    checkTaskReminders();
-    requestWakeLock();
-  }
-});
-
-// ==========================================
-// 9. ANTI-FREEZE BACKGROUND (> 5 MENIT DI ANDROID)
-// ==========================================
-// Membuat audio sunyi berdurasi 1 detik (WAV Base64) agar Chrome tidak membekukan tab > 5 menit
-const silentAudio = new Audio(
-  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
-);
-silentAudio.loop = true;
-silentAudio.volume = 0.01; // Hampir nol (tidak terdengar telinga)
-
-function keepBackgroundAlive() {
-  // Jalankan audio sunyi hanya jika ada tugas yang belum selesai & punya jadwal reminder
-  const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
-
-  if (hasActiveReminder) {
-    silentAudio.play().catch(() => {});
-  } else {
-    silentAudio.pause();
-  }
-}
-
-// Aktifkan saat pengguna menyentuh layar atau menambah tugas
-document.addEventListener("click", keepBackgroundAlive);
-document.addEventListener("touchstart", keepBackgroundAlive, { passive: true });
-
 // Jalankan Aplikasi
 loadData();
 checkTaskReminders();
-setInterval(checkTaskReminders, 5000);
+setInterval(checkTaskReminders, 2000);
