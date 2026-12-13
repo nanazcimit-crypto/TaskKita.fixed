@@ -679,6 +679,37 @@ window.deleteTask = deleteTask;
 window.changeMonth = changeMonth;
 window.stopAlarmModal = stopAlarmModal;
 
+// ==========================================
+// 8. SCREEN WAKE LOCK & VISIBILITY CHECK (ANTI TIDUR)
+// ==========================================
+let wakeLock = null;
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+      console.log('Screen Wake Lock aktif');
+    }
+  } catch (err) {
+    console.log('Wake Lock gagal:', err.message);
+  }
+}
+
+// Aktifkan Wake Lock saat pengguna menyentuh layar pertama kali
+document.addEventListener('click', requestWakeLock, { once: true });
+document.addEventListener('touchstart', requestWakeLock, { once: true });
+
+// Cek ulang pengingat seketika & minta ulang Wake Lock saat layar HP/tab dibuka kembali
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkTaskReminders();
+    requestWakeLock();
+  }
+});
+
 // Jalankan Aplikasi
 loadData();
 checkTaskReminders();
