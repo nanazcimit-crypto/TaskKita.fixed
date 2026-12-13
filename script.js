@@ -27,6 +27,8 @@ let currentCalendarDate = new Date();
 let currentView = "dashboard";
 let alarmInterval = null;
 let wakeLock = null;
+let keepAliveCtx = null;
+let keepAliveOsc = null;
 
 // Elemen DOM & Audio
 const reminderInput = document.getElementById("taskReminder");
@@ -34,15 +36,8 @@ const notificationButton = document.getElementById("enableNotifications");
 const alarmSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
 alarmSound.preload = 'auto';
 
-// Audio sunyi berdurasi 1 detik (WAV Base64) untuk mencegah pembekuan tab latar belakang (> 5 menit)
-const silentAudio = new Audio(
-  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
-);
-silentAudio.loop = true;
-silentAudio.volume = 0.01;
-
 // ==========================================
-// 1. AUTO-UNLOCK AUDIO, WAKE LOCK & SERVICE WORKER
+// 1. AUTO-UNLOCK AUDIO, WAKE LOCK & KEEP-ALIVE
 // ==========================================
 let audioUnlocked = false;
 function unlockAudioOnFirstTouch() {
@@ -76,10 +71,33 @@ async function requestWakeLock() {
 
 function keepBackgroundAlive() {
   const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
+
   if (hasActiveReminder) {
-    silentAudio.play().catch(() => {});
+    if (!keepAliveCtx) {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        keepAliveCtx = new AudioContext();
+        keepAliveOsc = keepAliveCtx.createOscillator();
+        const gainNode = keepAliveCtx.createGain();
+
+        keepAliveOsc.frequency.value = 10;
+        gainNode.gain.value = 0.0001;
+
+        keepAliveOsc.connect(gainNode);
+        gainNode.connect(keepAliveCtx.destination);
+        keepAliveOsc.start();
+      } catch (e) {
+        console.log("AudioContext gagal:", e);
+      }
+    } else if (keepAliveCtx.state === "suspended") {
+      keepAliveCtx.resume().catch(() => {});
+    }
   } else {
-    silentAudio.pause();
+    if (keepAliveCtx) {
+      keepAliveCtx.close().catch(() => {});
+      keepAliveCtx = null;
+      keepAliveOsc = null;
+    }
   }
 }
 
@@ -91,6 +109,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// ==========================================
+// 2. SERVICE WORKER & FIREBASE CLOUD MESSAGING
+// ==========================================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
@@ -121,9 +142,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// ==========================================
-// 2. FIREBASE CLOUD MESSAGING (TOMBOL AWAN)
-// ==========================================
 async function requestFirebaseNotification() {
   try {
     if (!("Notification" in window)) {
@@ -168,6 +186,12 @@ function parseLocalDateTime(dateTimeStr) {
   const [year, month, day] = datePart.split("-").map(Number);
   const [hour, minute] = timePart.split(":").map(Number);
   return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+}
+
+function formatToDateTimeLocal(timestamp) {
+  const d = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 if (notificationButton) {
@@ -222,13 +246,21 @@ function checkTaskReminders() {
         showSystemNotification(task.title, task.id);
       }, 5000);
 
-      task.reminderSent = true;
+      // 6. Cek apakah tugas memakai fitur pengulangan pengingat
+      if (task.repeatReminder && task.repeatReminder > 0) {
+        const nextTime = reminderTime + (task.repeatReminder * 60 * 1000);
+        task.reminderAt = formatToDateTimeLocal(nextTime);
+        task.reminderSent = false;
+      } else {
+        task.reminderSent = true;
+      }
+
       changed = true;
     }
   });
 
   if (changed) {
-    saveData();
+    renderTasks();
   }
 }
 
@@ -466,7 +498,7 @@ function saveProfile(e) {
 // ==========================================
 function handleSearch(val) {
   searchQuery = val.toLowerCase().trim();
-  renderTasks();
+  renderTasks(false);
 }
 
 function getCategoryBadge(cat) {
@@ -478,7 +510,7 @@ function getCategoryBadge(cat) {
   }
 }
 
-function renderTasks() {
+function renderTasks(shouldSave = true) {
   const filtered = tasks.filter(t => t.title.toLowerCase().includes(searchQuery));
   const onHold = filtered.filter((t) => !t.completed);
   const completed = filtered.filter((t) => t.completed);
@@ -562,7 +594,9 @@ function renderTasks() {
   document.getElementById("profileCompletedCount").textContent = completedCount;
   document.getElementById("profileTotalCount").textContent = total;
 
-  saveData();
+  if (shouldSave) {
+    saveData();
+  }
 }
 
 function renderCalendar() {
