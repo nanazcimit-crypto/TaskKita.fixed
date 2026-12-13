@@ -26,9 +26,6 @@ let userProfile = { name: "", email: "" };
 let currentCalendarDate = new Date();
 let currentView = "dashboard";
 let alarmInterval = null;
-let wakeLock = null;
-let keepAliveCtx = null;
-let keepAliveOsc = null;
 
 // Elemen DOM & Audio
 const reminderInput = document.getElementById("taskReminder");
@@ -37,86 +34,30 @@ const alarmSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2
 alarmSound.preload = 'auto';
 
 // ==========================================
-// 1. AUTO-UNLOCK AUDIO, WAKE LOCK & KEEP-ALIVE
+// 1. AUTO-UNLOCK AUDIO & SERVICE WORKER
 // ==========================================
 let audioUnlocked = false;
 function unlockAudioOnFirstTouch() {
-  if (!audioUnlocked) {
-    alarmSound.muted = true;
-    alarmSound.play().then(() => {
-      alarmSound.pause();
-      alarmSound.currentTime = 0;
-      alarmSound.muted = false;
-      audioUnlocked = true;
-    }).catch(() => {});
-  }
-  requestWakeLock();
-  keepBackgroundAlive();
+  if (audioUnlocked) return;
+  alarmSound.muted = true;
+  alarmSound.play().then(() => {
+    alarmSound.pause();
+    alarmSound.currentTime = 0;
+    alarmSound.muted = false;
+    audioUnlocked = true;
+    document.removeEventListener('touchstart', unlockAudioOnFirstTouch);
+    document.removeEventListener('click', unlockAudioOnFirstTouch);
+  }).catch(() => {});
 }
 document.addEventListener('touchstart', unlockAudioOnFirstTouch, { passive: true });
 document.addEventListener('click', unlockAudioOnFirstTouch);
 
-async function requestWakeLock() {
-  try {
-    if ('wakeLock' in navigator && !wakeLock) {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => {
-        wakeLock = null;
-      });
-    }
-  } catch (err) {
-    console.log('Wake Lock tidak didukung/gagal:', err.message);
-  }
-}
-
-function keepBackgroundAlive() {
-  const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
-
-  if (hasActiveReminder) {
-    if (!keepAliveCtx) {
-      try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        keepAliveCtx = new AudioContext();
-        keepAliveOsc = keepAliveCtx.createOscillator();
-        const gainNode = keepAliveCtx.createGain();
-
-        keepAliveOsc.frequency.value = 10;
-        gainNode.gain.value = 0.0001;
-
-        keepAliveOsc.connect(gainNode);
-        gainNode.connect(keepAliveCtx.destination);
-        keepAliveOsc.start();
-      } catch (e) {
-        console.log("AudioContext gagal:", e);
-      }
-    } else if (keepAliveCtx.state === "suspended") {
-      keepAliveCtx.resume().catch(() => {});
-    }
-  } else {
-    if (keepAliveCtx) {
-      keepAliveCtx.close().catch(() => {});
-      keepAliveCtx = null;
-      keepAliveOsc = null;
-    }
-  }
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    checkTaskReminders();
-    requestWakeLock();
-    keepBackgroundAlive();
-  }
-});
-
-// ==========================================
-// 2. SERVICE WORKER & FIREBASE CLOUD MESSAGING
-// ==========================================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
       const swUrl = new URL('./firebase-messaging-sw.js', window.location.href).href;
       await navigator.serviceWorker.register(swUrl);
+      console.log('Service Worker aktif di:', swUrl);
     } catch (err) {
       console.error('Pendaftaran SW gagal:', err);
     }
@@ -137,11 +78,15 @@ if ('serviceWorker' in navigator) {
         }
       }
     } else if (event.data?.type === 'SHOW_ALARM_MODAL') {
+      // Pastikan pop-up modal di dalam web tetap tampil saat notifikasi diklik
       showAlarmModal(event.data.title || "Tenggat Waktu Tugas Tiba!");
     }
   });
 }
 
+// ==========================================
+// 2. FIREBASE CLOUD MESSAGING (TOMBOL AWAN)
+// ==========================================
 async function requestFirebaseNotification() {
   try {
     if (!("Notification" in window)) {
@@ -163,12 +108,13 @@ async function requestFirebaseNotification() {
       if (currentToken) {
         userFCMToken = currentToken;
         localStorage.setItem('taskkita_fcm_token', userFCMToken);
+        console.log('FCM Token Berhasil:', userFCMToken);
         showToast("☁️ Cloud Notifikasi Aktif!");
       } else {
         alert('Token tidak tersedia. Pastikan izin notifikasi diizinkan.');
       }
     } else {
-      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan situs pada browser.');
+      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan browser.');
     }
   } catch (error) {
     console.error('Terjadi kesalahan saat mengambil token:', error);
@@ -177,23 +123,8 @@ async function requestFirebaseNotification() {
 }
 
 // ==========================================
-// 3. PARSING WAKTU, ALARM, GETARAN & NOTIFIKASI
+// 3. ALARM, GETARAN & NOTIFIKASI SISTEM
 // ==========================================
-function parseLocalDateTime(dateTimeStr) {
-  if (!dateTimeStr) return NaN;
-  const [datePart, timePart] = dateTimeStr.split("T");
-  if (!datePart || !timePart) return new Date(dateTimeStr).getTime();
-  const [year, month, day] = datePart.split("-").map(Number);
-  const [hour, minute] = timePart.split(":").map(Number);
-  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
-}
-
-function formatToDateTimeLocal(timestamp) {
-  const d = new Date(timestamp);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 if (notificationButton) {
   notificationButton.addEventListener("click", () => {
     alarmSound.loop = false;
@@ -221,46 +152,38 @@ function checkTaskReminders() {
   tasks.forEach((task) => {
     if (!task.reminderAt || task.completed || task.reminderSent) return;
 
-    const reminderTime = parseLocalDateTime(task.reminderAt);
+    const reminderTime = new Date(task.reminderAt).getTime();
     
     if (Number.isFinite(reminderTime) && now >= reminderTime) {
-      // 1. Tampilkan Modal Alarm di dalam Web lebih dulu
-      showAlarmModal(task.title);
-
-      // 2. Bunyikan audio MP3 berulang
-      alarmSound.loop = true;
-      alarmSound.currentTime = 0;
-      alarmSound.play().catch(err => console.log("Audio play error:", err));
-
-      // 3. Getaran Web API
-      if ("vibrate" in navigator) {
-        navigator.vibrate([800, 300, 800, 300, 800]);
-      }
-
-      // 4. Panggil notifikasi sistem
+      // 1. Panggil notifikasi sistem pertama kali
       showSystemNotification(task.title, task.id);
 
-      // 5. Ulangi notifikasi sistem tiap 5 detik
+      // 2. Ulangi notifikasi sistem tiap 5 detik agar suara & getaran HP terus berulang
       if (alarmInterval) clearInterval(alarmInterval);
       alarmInterval = setInterval(() => {
         showSystemNotification(task.title, task.id);
       }, 5000);
 
-      // 6. Cek apakah tugas memakai fitur pengulangan pengingat
-      if (task.repeatReminder && task.repeatReminder > 0) {
-        const nextTime = reminderTime + (task.repeatReminder * 60 * 1000);
-        task.reminderAt = formatToDateTimeLocal(nextTime);
-        task.reminderSent = false;
-      } else {
-        task.reminderSent = true;
+      // 3. Bunyikan audio MP3 berulang
+      alarmSound.loop = true;
+      alarmSound.currentTime = 0;
+      alarmSound.play().catch(err => console.log("Audio play error:", err));
+
+      // 4. Getaran Web API
+      if ("vibrate" in navigator) {
+        navigator.vibrate([800, 300, 800, 300, 800]);
       }
 
+      // 5. Tampilkan Modal Alarm di dalam Web
+      showAlarmModal(task.title);
+
+      task.reminderSent = true;
       changed = true;
     }
   });
 
   if (changed) {
-    renderTasks();
+    saveData();
   }
 }
 
@@ -280,18 +203,14 @@ async function showSystemNotification(taskTitle, taskId) {
   };
 
   try {
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    if ('serviceWorker' in navigator) {
       const registration = await navigator.serviceWorker.ready;
       await registration.showNotification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     } else {
       new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     }
   } catch (err) {
-    try {
-      new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
-    } catch (e) {
-      console.error("Gagal memunculkan notifikasi sistem:", e);
-    }
+    console.error("Gagal memunculkan notifikasi sistem:", err);
   }
 }
 
@@ -319,7 +238,6 @@ function stopAlarmModal() {
 
   const alarmModalElem = document.getElementById("alarmModal");
   if (alarmModalElem) alarmModalElem.classList.remove("active");
-  keepBackgroundAlive();
 }
 
 // ==========================================
@@ -424,7 +342,6 @@ function loadData() {
 function saveData() {
   localStorage.setItem("taskkita_data_v2", JSON.stringify(tasks));
   localStorage.setItem("taskkita_profile", JSON.stringify(userProfile));
-  keepBackgroundAlive();
 }
 
 function handleLogin(e) {
@@ -498,7 +415,7 @@ function saveProfile(e) {
 // ==========================================
 function handleSearch(val) {
   searchQuery = val.toLowerCase().trim();
-  renderTasks(false);
+  renderTasks();
 }
 
 function getCategoryBadge(cat) {
@@ -510,7 +427,7 @@ function getCategoryBadge(cat) {
   }
 }
 
-function renderTasks(shouldSave = true) {
+function renderTasks() {
   const filtered = tasks.filter(t => t.title.toLowerCase().includes(searchQuery));
   const onHold = filtered.filter((t) => !t.completed);
   const completed = filtered.filter((t) => t.completed);
@@ -524,7 +441,7 @@ function renderTasks(shouldSave = true) {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -555,7 +472,7 @@ function renderTasks(shouldSave = true) {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -594,9 +511,7 @@ function renderTasks(shouldSave = true) {
   document.getElementById("profileCompletedCount").textContent = completedCount;
   document.getElementById("profileTotalCount").textContent = total;
 
-  if (shouldSave) {
-    saveData();
-  }
+  saveData();
 }
 
 function renderCalendar() {
@@ -629,7 +544,7 @@ function renderCalendar() {
     
     const dayTasks = tasks.filter(t => {
       if (!t.reminderAt) return false;
-      const d = new Date(parseLocalDateTime(t.reminderAt));
+      const d = new Date(t.reminderAt);
       return d.getDate() === day && d.getMonth() === month && d.getFullYear() === year;
     });
 
@@ -688,7 +603,7 @@ document.getElementById("taskForm").addEventListener("submit", (e) => {
   }
 
   if (reminderAt) {
-    const reminderTime = parseLocalDateTime(reminderAt);
+    const reminderTime = new Date(reminderAt).getTime();
     if (!Number.isFinite(reminderTime) || reminderTime <= Date.now()) {
       alert("Pilih waktu reminder yang akan datang.");
       return;
@@ -767,4 +682,4 @@ window.stopAlarmModal = stopAlarmModal;
 // Jalankan Aplikasi
 loadData();
 checkTaskReminders();
-setInterval(checkTaskReminders, 2000);
+setInterval(checkTaskReminders, 5000);
