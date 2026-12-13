@@ -710,6 +710,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// ==========================================
+// 9. ANTI-FREEZE BACKGROUND (> 5 MENIT DI ANDROID)
+// ==========================================
+// Membuat audio sunyi berdurasi 1 detik (WAV Base64) agar Chrome tidak membekukan tab > 5 menit
+const silentAudio = new Audio(
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
+);
+silentAudio.loop = true;
+silentAudio.volume = 0.01; // Hampir nol (tidak terdengar telinga)
+
+function keepBackgroundAlive() {
+  // Jalankan audio sunyi hanya jika ada tugas yang belum selesai & punya jadwal reminder
+  const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
+
+  if (hasActiveReminder) {
+    silentAudio.play().catch(() => {});
+  } else {
+    silentAudio.pause();
+  }
+}
+
+// Aktifkan saat pengguna menyentuh layar atau menambah tugas
+document.addEventListener("click", keepBackgroundAlive);
+document.addEventListener("touchstart", keepBackgroundAlive, { passive: true });
+
 // Jalankan Aplikasi
 loadData();
 checkTaskReminders();
