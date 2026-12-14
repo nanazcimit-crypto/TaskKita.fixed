@@ -1,68 +1,81 @@
-const admin = require("firebase-admin");
+const admin = require('firebase-admin');
 
-// Ambil kunci rahasia dari GitHub Secrets
+// Inisialisasi Firebase Admin menggunakan Secret dari GitHub
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-
 admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
+  credential: admin.credential.cert(serviceAccount)
 });
 
 const db = admin.firestore();
 
-// Konversi format "YYYY-MM-DDTHH:MM" (WIB / UTC+7) ke timestamp milidetik
-function parseWIBDateTime(dateTimeStr) {
-  if (!dateTimeStr) return NaN;
-  return new Date(`${dateTimeStr}:00+07:00`).getTime();
-}
+// Konversi waktu saat ini ke zona waktu WIB (UTC+7)
+const nowUTC = new Date();
+const wibOffset = 7 * 60 * 60 * 1000;
+const nowWIB = new Date(nowUTC.getTime() + wibOffset);
+const currentWIBString = nowWIB.toISOString().slice(0, 16); // Format: "YYYY-MM-DDTHH:MM"
 
-async function run() {
-  const now = Date.now();
-  console.log("Mengecek jadwal pada:", new Date(now).toISOString());
+async function checkAndSendReminders() {
+  console.log(`Mengecek jadwal pada (WIB): ${currentWIBString}`);
 
-  const snapshot = await db
-    .collection("tasks")
-    .where("completed", "==", false)
-    .where("reminderSent", "==", false)
+  const snapshot = await db.collection('tasks')
+    .where('completed', '==', false)
+    .where('reminderSent', '==', false)
     .get();
 
   if (snapshot.empty) {
-    console.log("Tidak ada tugas aktif.");
+    console.log('Tidak ada tugas aktif.');
     return;
   }
 
-  for (const docSnap of snapshot.docs) {
-    const task = docSnap.data();
-    if (!task.reminderAt || !task.fcmToken) continue;
+  for (const doc of snapshot.docs) {
+    const task = doc.data();
 
-    const reminderTime = parseWIBDateTime(task.reminderAt);
-
-    if (Number.isFinite(reminderTime) && now >= reminderTime) {
+    if (task.reminderAt && task.reminderAt <= currentWIBString && task.fcmToken) {
       console.log(`Mengirim notifikasi untuk tugas: ${task.title}`);
 
       const message = {
-        token: task.fcmToken,
         notification: {
           title: `⏰ Reminder - ${task.title}`,
-          body: `Waktunya mengerjakan tugas: ${task.title}`,
-        },
-        data: {
-          taskId: String(task.id || docSnap.id),
-          title: task.title,
+          body: `Waktunya mengerjakan tugas: ${task.title}`
         },
         android: {
-          priority: "high",
+          priority: 'high',
+          notification: {
+            sound: 'default',
+            channelId: 'taskkita_alarm',
+            priority: 'max'
+          }
         },
+        token: task.fcmToken
       };
 
       try {
         await admin.messaging().send(message);
-        await docSnap.ref.update({ reminderSent: true });
-        console.log("Notifikasi berhasil terkirim!");
+        console.log(`Notifikasi berhasil terkirim untuk: ${task.title}`);
+
+        // Jika fitur pengulangan aktif (atau agar terus mengingatkan tiap 5 menit sampai selesai)
+        const repeatMinutes = Number(task.repeatReminder) || 5; // Default ulang tiap 5 menit jika belum selesai
+        if (repeatMinutes > 0) {
+          const nextTime = new Date(nowWIB.getTime() + repeatMinutes * 60 * 1000);
+          const nextWIBString = nextTime.toISOString().slice(0, 16);
+          await doc.ref.update({
+            reminderAt: nextWIBString,
+            reminderSent: false
+          });
+          console.log(`Dijadwalkan ulang otomatis pada (WIB): ${nextWIBString}`);
+        } else {
+          await doc.ref.update({ reminderSent: true });
+        }
       } catch (err) {
-        console.error("Gagal kirim FCM:", err);
+        console.error(`Gagal kirim FCM untuk ${task.title}:`, err.message);
       }
     }
   }
 }
 
-run().catch(console.error);
+checkAndSendReminders()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

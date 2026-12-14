@@ -20,7 +20,7 @@ messaging.onBackgroundMessage((payload) => {
     icon: 'https://cdn-icons-png.flaticon.com/512/3233/3233483.png',
     vibrate: [800, 300, 800, 300, 800],
     renotify: true,
-    tag: 'fcm-task-reminder',
+    tag: 'fcm-task-reminder-' + Date.now(),
     requireInteraction: true
   };
   return self.registration.showNotification(notificationTitle, notificationOptions);
