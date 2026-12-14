@@ -158,6 +158,7 @@ async function addTaskToFirestore(newTask) {
     const docRef = await addDoc(collection(db, "tasks"), {
       ...newTask,
       userEmail: userProfile.email,
+      fcmToken: userFCMToken || "", // <-- Tambahkan baris ini
       createdAt: new Date().toISOString()
     });
     newTask.firestoreId = docRef.id;
