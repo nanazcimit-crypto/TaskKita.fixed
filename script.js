@@ -1,6 +1,18 @@
 // Import SDK Firebase
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import { getMessaging, getToken } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging.js";
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  getDocs, 
+  doc, 
+  updateDoc, 
+  deleteDoc, 
+  setDoc, 
+  query, 
+  where 
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 // Konfigurasi Firebase
 const firebaseConfig = {
@@ -13,9 +25,10 @@ const firebaseConfig = {
   measurementId: "G-B24PH87YYY"
 };
 
-// Inisialisasi Firebase
+// Inisialisasi Firebase, Messaging & Firestore Database
 const app = initializeApp(firebaseConfig);
 const messaging = getMessaging(app);
+const db = getFirestore(app);
 
 // State Global
 let userFCMToken = localStorage.getItem('taskkita_fcm_token') || "";
@@ -26,6 +39,9 @@ let userProfile = { name: "", email: "" };
 let currentCalendarDate = new Date();
 let currentView = "dashboard";
 let alarmInterval = null;
+let wakeLock = null;
+let keepAliveCtx = null;
+let keepAliveOsc = null;
 
 // Elemen DOM & Audio
 const reminderInput = document.getElementById("taskReminder");
@@ -34,30 +50,151 @@ const alarmSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2
 alarmSound.preload = 'auto';
 
 // ==========================================
-// 1. AUTO-UNLOCK AUDIO & SERVICE WORKER
+// 1. AUTO-UNLOCK AUDIO, WAKE LOCK & KEEP-ALIVE
 // ==========================================
 let audioUnlocked = false;
 function unlockAudioOnFirstTouch() {
-  if (audioUnlocked) return;
-  alarmSound.muted = true;
-  alarmSound.play().then(() => {
-    alarmSound.pause();
-    alarmSound.currentTime = 0;
-    alarmSound.muted = false;
-    audioUnlocked = true;
-    document.removeEventListener('touchstart', unlockAudioOnFirstTouch);
-    document.removeEventListener('click', unlockAudioOnFirstTouch);
-  }).catch(() => {});
+  if (!audioUnlocked) {
+    alarmSound.muted = true;
+    alarmSound.play().then(() => {
+      alarmSound.pause();
+      alarmSound.currentTime = 0;
+      alarmSound.muted = false;
+      audioUnlocked = true;
+    }).catch(() => {});
+  }
+  requestWakeLock();
+  keepBackgroundAlive();
 }
 document.addEventListener('touchstart', unlockAudioOnFirstTouch, { passive: true });
 document.addEventListener('click', unlockAudioOnFirstTouch);
 
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    }
+  } catch (err) {}
+}
+
+function keepBackgroundAlive() {
+  const hasActiveReminder = tasks.some(t => !t.completed && t.reminderAt && !t.reminderSent);
+
+  if (hasActiveReminder) {
+    if (!keepAliveCtx) {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        keepAliveCtx = new AudioContext();
+        keepAliveOsc = keepAliveCtx.createOscillator();
+        const gainNode = keepAliveCtx.createGain();
+        keepAliveOsc.frequency.value = 10;
+        gainNode.gain.value = 0.0001;
+        keepAliveOsc.connect(gainNode);
+        gainNode.connect(keepAliveCtx.destination);
+        keepAliveOsc.start();
+      } catch (e) {}
+    } else if (keepAliveCtx.state === "suspended") {
+      keepAliveCtx.resume().catch(() => {});
+    }
+  } else if (keepAliveCtx) {
+    keepAliveCtx.close().catch(() => {});
+    keepAliveCtx = null;
+    keepAliveOsc = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkTaskReminders();
+    requestWakeLock();
+    keepBackgroundAlive();
+  }
+});
+
+// ==========================================
+// 2. SINKRONISASI CLOUD FIRESTORE DATABASE
+// ==========================================
+async function syncUserToFirestore() {
+  if (!userProfile.email) return;
+  try {
+    const userRef = doc(db, "users", userProfile.email);
+    await setDoc(userRef, {
+      name: userProfile.name,
+      email: userProfile.email,
+      fcmToken: userFCMToken || "",
+      darkMode: document.body.classList.contains("dark-mode"),
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+  } catch (err) {
+    console.error("Gagal sinkronisasi profil ke Firestore:", err);
+  }
+}
+
+async function loadTasksFromFirestore() {
+  if (!userProfile.email) return;
+  try {
+    const q = query(collection(db, "tasks"), where("userEmail", "==", userProfile.email));
+    const snapshot = await getDocs(q);
+    
+    if (!snapshot.empty) {
+      tasks = snapshot.docs.map(docSnap => ({
+        firestoreId: docSnap.id,
+        ...docSnap.data()
+      }));
+      localStorage.setItem("taskkita_data_v2", JSON.stringify(tasks));
+      renderTasks(false);
+    }
+  } catch (err) {
+    console.error("Gagal memuat tugas dari Firestore:", err);
+  }
+}
+
+async function addTaskToFirestore(newTask) {
+  if (!userProfile.email) return;
+  try {
+    const docRef = await addDoc(collection(db, "tasks"), {
+      ...newTask,
+      userEmail: userProfile.email,
+      createdAt: new Date().toISOString()
+    });
+    newTask.firestoreId = docRef.id;
+    saveData();
+  } catch (err) {
+    console.error("Gagal menambah tugas ke Firestore:", err);
+  }
+}
+
+async function updateTaskInFirestore(task) {
+  if (!task || !task.firestoreId) return;
+  try {
+    const taskRef = doc(db, "tasks", task.firestoreId);
+    const { firestoreId, ...cleanData } = task;
+    await updateDoc(taskRef, cleanData);
+  } catch (err) {
+    console.error("Gagal memperbarui tugas di Firestore:", err);
+  }
+}
+
+async function deleteTaskFromFirestore(firestoreId) {
+  if (!firestoreId) return;
+  try {
+    await deleteDoc(doc(db, "tasks", firestoreId));
+  } catch (err) {
+    console.error("Gagal menghapus tugas di Firestore:", err);
+  }
+}
+
+// ==========================================
+// 3. SERVICE WORKER & FIREBASE CLOUD MESSAGING
+// ==========================================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
       const swUrl = new URL('./firebase-messaging-sw.js', window.location.href).href;
       await navigator.serviceWorker.register(swUrl);
-      console.log('Service Worker aktif di:', swUrl);
     } catch (err) {
       console.error('Pendaftaran SW gagal:', err);
     }
@@ -71,6 +208,7 @@ if ('serviceWorker' in navigator) {
         if (task) {
           task.completed = true;
           task.status = 'completed';
+          updateTaskInFirestore(task);
           saveData();
           renderTasks();
           stopAlarmModal();
@@ -78,15 +216,11 @@ if ('serviceWorker' in navigator) {
         }
       }
     } else if (event.data?.type === 'SHOW_ALARM_MODAL') {
-      // Pastikan pop-up modal di dalam web tetap tampil saat notifikasi diklik
       showAlarmModal(event.data.title || "Tenggat Waktu Tugas Tiba!");
     }
   });
 }
 
-// ==========================================
-// 2. FIREBASE CLOUD MESSAGING (TOMBOL AWAN)
-// ==========================================
 async function requestFirebaseNotification() {
   try {
     if (!("Notification" in window)) {
@@ -108,23 +242,32 @@ async function requestFirebaseNotification() {
       if (currentToken) {
         userFCMToken = currentToken;
         localStorage.setItem('taskkita_fcm_token', userFCMToken);
-        console.log('FCM Token Berhasil:', userFCMToken);
-        showToast("☁️ Cloud Notifikasi Aktif!");
+        await syncUserToFirestore();
+        showToast("☁️ Cloud Notifikasi & Database Terhubung!");
       } else {
         alert('Token tidak tersedia. Pastikan izin notifikasi diizinkan.');
       }
     } else {
-      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan browser.');
+      alert('Izin notifikasi ditolak di pengaturan browser/HP.');
     }
   } catch (error) {
-    console.error('Terjadi kesalahan saat mengambil token:', error);
+    console.error('Error FCM:', error);
     alert('Gagal mengaktifkan Cloud Notifikasi: ' + error.message);
   }
 }
 
 // ==========================================
-// 3. ALARM, GETARAN & NOTIFIKASI SISTEM
+// 4. PARSING WAKTU, ALARM, GETARAN & NOTIFIKASI
 // ==========================================
+function parseLocalDateTime(dateTimeStr) {
+  if (!dateTimeStr) return NaN;
+  const [datePart, timePart] = dateTimeStr.split("T");
+  if (!datePart || !timePart) return new Date(dateTimeStr).getTime();
+  const [year, month, day] = datePart.split("-").map(Number);
+  const [hour, minute] = timePart.split(":").map(Number);
+  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+}
+
 if (notificationButton) {
   notificationButton.addEventListener("click", () => {
     alarmSound.loop = false;
@@ -152,32 +295,28 @@ function checkTaskReminders() {
   tasks.forEach((task) => {
     if (!task.reminderAt || task.completed || task.reminderSent) return;
 
-    const reminderTime = new Date(task.reminderAt).getTime();
+    const reminderTime = parseLocalDateTime(task.reminderAt);
     
     if (Number.isFinite(reminderTime) && now >= reminderTime) {
-      // 1. Panggil notifikasi sistem pertama kali
+      showAlarmModal(task.title);
+
+      alarmSound.loop = true;
+      alarmSound.currentTime = 0;
+      alarmSound.play().catch(() => {});
+
+      if ("vibrate" in navigator) {
+        navigator.vibrate([800, 300, 800, 300, 800]);
+      }
+
       showSystemNotification(task.title, task.id);
 
-      // 2. Ulangi notifikasi sistem tiap 5 detik agar suara & getaran HP terus berulang
       if (alarmInterval) clearInterval(alarmInterval);
       alarmInterval = setInterval(() => {
         showSystemNotification(task.title, task.id);
       }, 5000);
 
-      // 3. Bunyikan audio MP3 berulang
-      alarmSound.loop = true;
-      alarmSound.currentTime = 0;
-      alarmSound.play().catch(err => console.log("Audio play error:", err));
-
-      // 4. Getaran Web API
-      if ("vibrate" in navigator) {
-        navigator.vibrate([800, 300, 800, 300, 800]);
-      }
-
-      // 5. Tampilkan Modal Alarm di dalam Web
-      showAlarmModal(task.title);
-
       task.reminderSent = true;
+      updateTaskInFirestore(task);
       changed = true;
     }
   });
@@ -203,14 +342,16 @@ async function showSystemNotification(taskTitle, taskId) {
   };
 
   try {
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       const registration = await navigator.serviceWorker.ready;
       await registration.showNotification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     } else {
       new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
     }
   } catch (err) {
-    console.error("Gagal memunculkan notifikasi sistem:", err);
+    try {
+      new Notification(`⏰ Reminder - ${taskTitle}`, notificationOptions);
+    } catch (e) {}
   }
 }
 
@@ -238,10 +379,11 @@ function stopAlarmModal() {
 
   const alarmModalElem = document.getElementById("alarmModal");
   if (alarmModalElem) alarmModalElem.classList.remove("active");
+  keepBackgroundAlive();
 }
 
 // ==========================================
-// 4. TAMPILAN, TEMA & NAVIGASI
+// 5. TAMPILAN, TEMA & NAVIGASI
 // ==========================================
 function toggleMobileView() {
   switchView(currentView === "dashboard" ? "calendar" : "dashboard");
@@ -278,6 +420,7 @@ function toggleDarkMode() {
   
   const icon = document.getElementById("darkModeIcon");
   if (icon) icon.className = isDark ? "fas fa-sun" : "fas fa-moon";
+  syncUserToFirestore();
 }
 
 function loadDarkModePreference() {
@@ -310,9 +453,9 @@ function showToast(message) {
 }
 
 // ==========================================
-// 5. DATA PENGGUNA, LOGIN & PROFIL
+// 6. DATA PENGGUNA, LOGIN & PROFIL
 // ==========================================
-function loadData() {
+async function loadData() {
   loadDarkModePreference();
   const saved = localStorage.getItem("taskkita_data_v2");
   const savedProfile = localStorage.getItem("taskkita_profile");
@@ -331,20 +474,24 @@ function loadData() {
     userProfile = JSON.parse(savedProfile);
     if (loginOverlay) loginOverlay.classList.add("hidden");
     applyProfileData();
+    updateGreeting();
+    renderTasks(false);
+    // Tarik data terbaru dari database awan Firestore
+    await loadTasksFromFirestore();
   } else {
     if (loginOverlay) loginOverlay.classList.remove("hidden");
+    updateGreeting();
+    renderTasks(false);
   }
-
-  updateGreeting();
-  renderTasks();
 }
 
 function saveData() {
   localStorage.setItem("taskkita_data_v2", JSON.stringify(tasks));
   localStorage.setItem("taskkita_profile", JSON.stringify(userProfile));
+  keepBackgroundAlive();
 }
 
-function handleLogin(e) {
+async function handleLogin(e) {
   e.preventDefault();
   const name = document.getElementById("loginNameInput").value.trim();
   const email = document.getElementById("loginEmailInput").value.trim();
@@ -357,7 +504,11 @@ function handleLogin(e) {
   document.getElementById("loginOverlay").classList.add("hidden");
   applyProfileData();
   updateGreeting();
+  
+  await syncUserToFirestore();
+  await loadTasksFromFirestore();
   renderTasks();
+  showToast(`Selamat datang, ${name}!`);
 }
 
 function handleLogout() {
@@ -394,7 +545,7 @@ function updateGreeting() {
 function openProfileModal() { document.getElementById("profileModal").classList.add("active"); }
 function closeProfileModal() { document.getElementById("profileModal").classList.remove("active"); }
 
-function saveProfile(e) {
+async function saveProfile(e) {
   e.preventDefault();
   const name = document.getElementById("profileNameInput").value.trim();
   const email = document.getElementById("profileEmailInput").value.trim();
@@ -406,16 +557,17 @@ function saveProfile(e) {
   applyProfileData();
   updateGreeting();
   saveData();
+  await syncUserToFirestore();
   closeProfileModal();
-  showToast("Profil berhasil diperbarui!");
+  showToast("Profil berhasil diperbarui & tersimpan ke cloud!");
 }
 
 // ==========================================
-// 6. MANAJEMEN TUGAS & KALENDER
+// 7. MANAJEMEN TUGAS & KALENDER
 // ==========================================
 function handleSearch(val) {
   searchQuery = val.toLowerCase().trim();
-  renderTasks();
+  renderTasks(false);
 }
 
 function getCategoryBadge(cat) {
@@ -427,7 +579,7 @@ function getCategoryBadge(cat) {
   }
 }
 
-function renderTasks() {
+function renderTasks(shouldSave = true) {
   const filtered = tasks.filter(t => t.title.toLowerCase().includes(searchQuery));
   const onHold = filtered.filter((t) => !t.completed);
   const completed = filtered.filter((t) => t.completed);
@@ -441,7 +593,7 @@ function renderTasks() {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -472,7 +624,7 @@ function renderTasks() {
               <div class="task-meta">
                 ${getCategoryBadge(t.category || 'other')}
                 <div class="task-reminder">
-                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(t.reminderAt).toLocaleString("id-ID") : "Belum diatur"}
+                  <i class="fas fa-bell"></i> ${t.reminderAt ? new Date(parseLocalDateTime(t.reminderAt)).toLocaleString("id-ID") : "Belum diatur"}
                 </div>
               </div>
           </div>
@@ -511,7 +663,9 @@ function renderTasks() {
   document.getElementById("profileCompletedCount").textContent = completedCount;
   document.getElementById("profileTotalCount").textContent = total;
 
-  saveData();
+  if (shouldSave) {
+    saveData();
+  }
 }
 
 function renderCalendar() {
@@ -544,7 +698,7 @@ function renderCalendar() {
     
     const dayTasks = tasks.filter(t => {
       if (!t.reminderAt) return false;
-      const d = new Date(t.reminderAt);
+      const d = new Date(parseLocalDateTime(t.reminderAt));
       return d.getDate() === day && d.getMonth() === month && d.getFullYear() === year;
     });
 
@@ -564,19 +718,24 @@ function changeMonth(delta) {
   renderCalendar();
 }
 
-function toggleTask(id) {
+async function toggleTask(id) {
   const t = tasks.find((t) => t.id === id);
   if (t) {
     t.completed = !t.completed;
     t.status = t.completed ? "completed" : "pending";
     renderTasks();
+    await updateTaskInFirestore(t);
   }
 }
 
-function deleteTask(id) {
+async function deleteTask(id) {
   if (confirm("Yakin ingin menghapus tugas ini?")) {
+    const target = tasks.find((t) => t.id === id);
     tasks = tasks.filter((t) => t.id !== id);
     renderTasks();
+    if (target && target.firestoreId) {
+      await deleteTaskFromFirestore(target.firestoreId);
+    }
   }
 }
 
@@ -588,7 +747,7 @@ function closeModal() {
   editingId = null;
 }
 
-document.getElementById("taskForm").addEventListener("submit", (e) => {
+document.getElementById("taskForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const title = document.getElementById("taskTitle").value.trim();
   const category = document.getElementById("taskCategory").value;
@@ -603,7 +762,7 @@ document.getElementById("taskForm").addEventListener("submit", (e) => {
   }
 
   if (reminderAt) {
-    const reminderTime = new Date(reminderAt).getTime();
+    const reminderTime = parseLocalDateTime(reminderAt);
     if (!Number.isFinite(reminderTime) || reminderTime <= Date.now()) {
       alert("Pilih waktu reminder yang akan datang.");
       return;
@@ -622,9 +781,13 @@ document.getElementById("taskForm").addEventListener("submit", (e) => {
       task.reminderAt = reminderAt;
       task.repeatReminder = parseInt(repeatReminder);
       if (reminderChanged) task.reminderSent = false;
+      
+      renderTasks();
+      closeModal();
+      await updateTaskInFirestore(task);
     }
   } else {
-    tasks.push({
+    const newTask = {
       id: Date.now(),
       title,
       category,
@@ -634,11 +797,12 @@ document.getElementById("taskForm").addEventListener("submit", (e) => {
       reminderAt,
       reminderSent: false,
       repeatReminder: parseInt(repeatReminder)
-    });
+    };
+    tasks.push(newTask);
+    renderTasks();
+    closeModal();
+    await addTaskToFirestore(newTask);
   }
-
-  renderTasks();
-  closeModal();
 });
 
 function editTask(id) {
@@ -659,7 +823,7 @@ function editTask(id) {
 }
 
 // ==========================================
-// 7. EKSPOS FUNGSI KE GLOBAL WINDOW & INIT
+// 8. EKSPOS FUNGSI KE GLOBAL WINDOW & INIT
 // ==========================================
 window.requestFirebaseNotification = requestFirebaseNotification;
 window.openModal = openModal;
@@ -682,4 +846,4 @@ window.stopAlarmModal = stopAlarmModal;
 // Jalankan Aplikasi
 loadData();
 checkTaskReminders();
-setInterval(checkTaskReminders, 5000);
+setInterval(checkTaskReminders, 2000);
