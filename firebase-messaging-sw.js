@@ -23,8 +23,7 @@ messaging.onBackgroundMessage((payload) => {
     tag: 'fcm-task-reminder',
     requireInteraction: true
   };
-
-  self.registration.showNotification(notificationTitle, notificationOptions);
+  return self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
 // Menangani klik notifikasi dari bilah status HP atau pojok kanan laptop

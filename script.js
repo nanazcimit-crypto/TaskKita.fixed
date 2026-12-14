@@ -158,7 +158,7 @@ async function addTaskToFirestore(newTask) {
     const docRef = await addDoc(collection(db, "tasks"), {
       ...newTask,
       userEmail: userProfile.email,
-      fcmToken: userFCMToken || "", // <-- Tambahkan baris ini
+      fcmToken: userFCMToken || "",
       createdAt: new Date().toISOString()
     });
     newTask.firestoreId = docRef.id;
@@ -173,7 +173,10 @@ async function updateTaskInFirestore(task) {
   try {
     const taskRef = doc(db, "tasks", task.firestoreId);
     const { firestoreId, ...cleanData } = task;
-    await updateDoc(taskRef, cleanData);
+    await updateDoc(taskRef, {
+      ...cleanData,
+      fcmToken: userFCMToken || task.fcmToken || ""
+    });
   } catch (err) {
     console.error("Gagal memperbarui tugas di Firestore:", err);
   }
@@ -317,7 +320,6 @@ function checkTaskReminders() {
       }, 5000);
 
       task.reminderSent = true;
-      updateTaskInFirestore(task);
       changed = true;
     }
   });
@@ -477,7 +479,6 @@ async function loadData() {
     applyProfileData();
     updateGreeting();
     renderTasks(false);
-    // Tarik data terbaru dari database awan Firestore
     await loadTasksFromFirestore();
   } else {
     if (loginOverlay) loginOverlay.classList.remove("hidden");
