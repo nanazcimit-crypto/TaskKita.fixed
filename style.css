@@ -648,6 +648,24 @@ body.dark-mode .cat-other { background: #334155; color: #cbd5e1; }
   transition: 0.3s;
 }
 
+.form-group textarea {
+  width: 100%;
+  padding: 11px;
+  border: 2px solid var(--border-color);
+  border-radius: 10px;
+  font-size: 14px;
+  outline: none;
+  background: var(--surface);
+  color: var(--text-main);
+  font-family: inherit;
+  resize: vertical;
+  transition: 0.3s;
+}
+
+.form-group textarea:focus {
+  border-color: var(--primary);
+}
+
 .form-group input:focus,
 .form-group select:focus {
   border-color: var(--primary);

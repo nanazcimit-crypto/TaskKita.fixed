@@ -752,6 +752,7 @@ function closeModal() {
 document.getElementById("taskForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const title = document.getElementById("taskTitle").value.trim();
+  const description = document.getElementById("taskDescription").value.trim();
   const category = document.getElementById("taskCategory").value;
   const status = document.getElementById("taskStatus").value;
   const priority = document.getElementById("taskPriority").value;
@@ -776,6 +777,7 @@ document.getElementById("taskForm").addEventListener("submit", async (e) => {
     if (task) {
       const reminderChanged = task.reminderAt !== reminderAt || task.title !== title;
       task.title = title;
+      task.description = description;
       task.category = category;
       task.status = status;
       task.priority = priority;
@@ -792,6 +794,7 @@ document.getElementById("taskForm").addEventListener("submit", async (e) => {
     const newTask = {
       id: Date.now(),
       title,
+      description,
       category,
       status,
       priority,
@@ -812,6 +815,7 @@ function editTask(id) {
   const t = tasks.find((t) => t.id === id);
   if (t) {
     document.getElementById("taskTitle").value = t.title;
+    document.getElementById("taskDescription").value = t.description || "";
     document.getElementById("taskCategory").value = t.category || "other";
     document.getElementById("taskStatus").value = t.status;
     document.getElementById("taskPriority").value = t.priority;
@@ -822,6 +826,41 @@ function editTask(id) {
     reminderInput.value = t.reminderAt || "";
     openModal();
   }
+}
+
+//Modal Detail Tugas Harian pada Kalender
+function openDayDetailModal(year, month, day) {
+  const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  document.getElementById("dayDetailTitle").textContent = `Tugas - ${day} ${monthNames[month]} ${year}`;
+
+  const dayTasks = tasks.filter(t => {
+    if (!t.reminderAt) return false;
+    const d = new Date(parseLocalDateTime(t.reminderAt));
+    return d.getDate() === day && d.getMonth() === month && d.getFullYear() === year;
+  });
+
+  const listElem = document.getElementById("dayDetailList");
+  if (dayTasks.length === 0) {
+    listElem.innerHTML = `<p style="color: var(--text-muted); text-align: center;">Tidak ada tugas pada tanggal ini.</p>`;
+  } else {
+    listElem.innerHTML = dayTasks.map(t => `
+      <div style="background: var(--surface); padding: 12px; border-radius: 10px; border-left: 4px solid var(--primary); text-align: left;">
+        <div style="font-weight: 700; font-size: 14px; color: var(--text-main);">${t.title}</div>
+        <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+          ${t.description ? t.description : "<i>Tidak ada deskripsi tambahan.</i>"}
+        </div>
+        <div style="font-size: 11px; color: var(--primary); margin-top: 6px;">
+          <i class="fas fa-clock"></i> ${new Date(parseLocalDateTime(t.reminderAt)).toLocaleTimeString("id-ID", { hour: '2-digit', minute: '2-digit' })} WIB
+        </div>
+      </div>
+    `).join("");
+  }
+
+  document.getElementById("dayDetailModal").classList.add("active");
+}
+
+function closeDayDetailModal() {
+  document.getElementById("dayDetailModal").classList.remove("active");
 }
 
 // ==========================================
@@ -844,6 +883,8 @@ window.editTask = editTask;
 window.deleteTask = deleteTask;
 window.changeMonth = changeMonth;
 window.stopAlarmModal = stopAlarmModal;
+window.openDayDetailModal = openDayDetailModal;
+window.closeDayDetailModal = closeDayDetailModal;
 
 // Jalankan Aplikasi
 loadData();
