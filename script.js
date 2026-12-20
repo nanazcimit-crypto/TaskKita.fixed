@@ -11,7 +11,8 @@ import {
   deleteDoc, 
   setDoc, 
   query, 
-  where 
+  where,
+  arrayUnion
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 // Konfigurasi Firebase
@@ -121,13 +122,19 @@ async function syncUserToFirestore() {
   if (!userProfile.email) return;
   try {
     const userRef = doc(db, "users", userProfile.email);
-    await setDoc(userRef, {
+    const dataToSave = {
       name: userProfile.name,
       email: userProfile.email,
-      fcmToken: userFCMToken || "",
       darkMode: document.body.classList.contains("dark-mode"),
       updatedAt: new Date().toISOString()
-    }, { merge: true });
+    };
+
+    // Jika token tersedia, masukkan ke dalam array fcmTokens tanpa menimpa token perangkat lain
+    if (userFCMToken) {
+      dataToSave.fcmTokens = arrayUnion(userFCMToken);
+    }
+
+    await setDoc(userRef, dataToSave, { merge: true });
   } catch (err) {
     console.error("Gagal sinkronisasi profil ke Firestore:", err);
   }

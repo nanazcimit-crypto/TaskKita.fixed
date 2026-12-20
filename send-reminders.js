@@ -30,13 +30,28 @@ async function checkAndSendReminders() {
   for (const doc of snapshot.docs) {
     const task = doc.data();
 
-    if (task.reminderAt && task.reminderAt <= currentWIBString && task.fcmToken) {
-      console.log(`Mengirim notifikasi untuk tugas: ${task.title}`);
+    if (task.reminderAt && task.reminderAt <= currentWIBString && task.userEmail) {
+      // Ambil semua token perangkat dari dokumen user di koleksi 'users'
+      const userSnap = await db.collection('users').doc(task.userEmail).get();
+      if (!userSnap.exists) continue;
+
+      const userData = userSnap.data();
+      const tokens = Array.isArray(userData.fcmTokens) && userData.fcmTokens.length > 0
+        ? userData.fcmTokens
+        : (userData.fcmToken ? [userData.fcmToken] : []);
+
+      if (tokens.length === 0) {
+        console.log(`Tidak ada token FCM untuk user: ${task.userEmail}`);
+        continue;
+      }
+
+      console.log(`Mengirim notifikasi untuk tugas: ${task.title} ke ${tokens.length} perangkat`);
 
       const message = {
+        tokens: tokens,
         notification: {
           title: `⏰ Reminder - ${task.title}`,
-          body: `Waktunya mengerjakan tugas: ${task.title}`
+          body: task.description ? task.description : `Waktunya mengerjakan tugas: ${task.title}`
         },
         android: {
           priority: 'high',
@@ -46,15 +61,18 @@ async function checkAndSendReminders() {
             priority: 'max'
           }
         },
-        token: task.fcmToken
+        data: {
+          taskId: String(task.id),
+          title: task.title
+        }
       };
 
       try {
-        await admin.messaging().send(message);
-        console.log(`Notifikasi berhasil terkirim untuk: ${task.title}`);
+        const response = await admin.messaging().sendEachForMulticast(message);
+        console.log(`Terkirim ke ${response.successCount} perangkat, gagal: ${response.failureCount} untuk: ${task.title}`);
 
-        // Jika fitur pengulangan aktif (atau agar terus mengingatkan tiap 5 menit sampai selesai)
-        const repeatMinutes = Number(task.repeatReminder) || 5; // Default ulang tiap 5 menit jika belum selesai
+        // Jika fitur pengulangan aktif (atau default ulang tiap 5 menit sampai selesai)
+        const repeatMinutes = Number(task.repeatReminder) || 5;
         if (repeatMinutes > 0) {
           const nextTime = new Date(nowWIB.getTime() + repeatMinutes * 60 * 1000);
           const nextWIBString = nextTime.toISOString().slice(0, 16);
