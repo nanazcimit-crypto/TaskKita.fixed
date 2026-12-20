@@ -706,8 +706,10 @@ function renderCalendar() {
 
     let taskDots = dayTasks.map(t => `<div class="task-dot" title="${t.title}">${t.title}</div>`).join("");
 
-    grid.innerHTML += `
-      <div class="calendar-day ${isToday ? 'today' : ''}">
+   grid.innerHTML += `
+      <div class="calendar-day ${isToday ? 'today' : ''}" 
+           style="cursor: pointer;" 
+           onclick="openDayDetailModal(${year}, ${month}, ${day})">
         <span>${day}</span>
         <div class="task-dot-container">${taskDots}</div>
       </div>
